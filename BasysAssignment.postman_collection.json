@@ -1,0 +1,601 @@
+{
+  "info": {
+    "_postman_id": "f7f3a7c0-c1d4-4e92-9a5a-5b173dce8a7f",
+    "name": "Basys Assignment API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "API - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/health",
+              "host": ["{{API_BASE}}"],
+              "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "Worker - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{WORKER_BASE}}/health",
+              "host": ["{{WORKER_BASE}}"],
+              "path": ["health"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Scenarios (run in Collection Runner)",
+      "item": [
+        {
+          "name": "00 - Create PA Request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.expect(json).to.have.property('id');",
+                  "pm.environment.set('requestId', json.id);",
+                  "",
+                  "// Reset per-scenario scratch vars",
+                  "pm.environment.unset('pollCount');",
+                  "pm.environment.unset('auditPollCount');",
+                  "pm.environment.unset('firstDocumentId');",
+                  "pm.environment.unset('idemReplayKey');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests"]
+            }
+          }
+        },
+        {
+          "name": "01A - Upload Document (APPROVE)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('expectedDecision', 'APPROVE');",
+                  "pm.environment.unset('expectedMissingField');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.expect(json).to.have.property('document_id');",
+                  "pm.environment.set('lastDocumentId', json.document_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "idem-approve-{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Dx: osteoarthritis\\nPhysical therapy completed 6 weeks\\nX-ray shows joint space narrowing\\nDifficulty walking and stairs impacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "01B - Poll PA Request until evidence_pack (asserts expectedDecision)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "const pack = json.evidence_pack;",
+                  "if (!pack) {",
+                  "  const n = Number(pm.environment.get('pollCount') || 0) + 1;",
+                  "  pm.environment.set('pollCount', String(n));",
+                  "  if (n > 30) {",
+                  "    pm.test('evidence_pack should exist', function () {",
+                  "      pm.expect.fail('Timed out waiting for evidence_pack');",
+                  "    });",
+                  "  } else {",
+                  "    postman.setNextRequest(pm.info.requestName);",
+                  "  }",
+                  "  return;",
+                  "}",
+                  "",
+                  "pm.environment.unset('pollCount');",
+                  "",
+                  "const expectedDecision = pm.environment.get('expectedDecision');",
+                  "if (expectedDecision) {",
+                  "  pm.test('decision matches expectedDecision', function () {",
+                  "    pm.expect(pack.decision).to.eql(expectedDecision);",
+                  "  });",
+                  "}",
+                  "",
+                  "const expectedMissingField = pm.environment.get('expectedMissingField');",
+                  "if (expectedMissingField) {",
+                  "  pm.test('missing_fields includes expectedMissingField', function () {",
+                  "    pm.expect(pack.missing_fields || []).to.include(expectedMissingField);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}"]
+            }
+          }
+        },
+        {
+          "name": "02A - Upload Document (NEEDS_MORE_INFO: missing conservative therapy)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('expectedDecision', 'NEEDS_MORE_INFO');",
+                  "pm.environment.set('expectedMissingField', 'conservative_therapy_attempted');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "idem-nmi-{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Dx: osteoarthritis\\nConservative therapy tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "03A - Upload Document (Idempotency replay: first send)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('idemReplayKey')) {",
+                  "  pm.environment.set('idemReplayKey', 'idem-replay-' + pm.variables.replaceIn('{{$guid}}'));",
+                  "}",
+                  "pm.environment.set('expectedDecision', 'APPROVE');",
+                  "pm.environment.unset('expectedMissingField');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.expect(json).to.have.property('document_id');",
+                  "pm.environment.set('firstDocumentId', json.document_id);",
+                  "pm.test('deduped is not true on first upload', function () {",
+                  "  pm.expect(json.deduped === true).to.be.false;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idemReplayKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Dx: osteoarthritis\\nPT tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "03B - Upload Document (Idempotency replay: same key; should dedupe)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.test('deduped is true', function () {",
+                  "  pm.expect(json.deduped).to.eql(true);",
+                  "});",
+                  "",
+                  "pm.test('document_id is same as firstDocumentId', function () {",
+                  "  pm.expect(json.document_id).to.eql(pm.environment.get('firstDocumentId'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idemReplayKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Dx: osteoarthritis\\nPT tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "04A - Upload Document (Retries/DLQ via OCR timeout)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('expectedDlqStage', 'ocr');",
+                  "pm.environment.set('expectedDlqErrorContains', 'OCR_TIMEOUT');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "idem-ocr-dlq-{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"SIMULATE_OCR_TIMEOUT\\nDx: osteoarthritis\\nPT tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "04B - Poll audit until JOB_DLQ exists (asserts expectedDlqStage)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "const events = json.events || [];",
+                  "const dlq = events.find(e => e.event_type === 'JOB_DLQ');",
+                  "if (!dlq) {",
+                  "  const n = Number(pm.environment.get('auditPollCount') || 0) + 1;",
+                  "  pm.environment.set('auditPollCount', String(n));",
+                  "  if (n > 30) {",
+                  "    pm.test('JOB_DLQ should exist', function () {",
+                  "      pm.expect.fail('Timed out waiting for JOB_DLQ audit event');",
+                  "    });",
+                  "  } else {",
+                  "    postman.setNextRequest(pm.info.requestName);",
+                  "  }",
+                  "  return;",
+                  "}",
+                  "",
+                  "pm.environment.unset('auditPollCount');",
+                  "",
+                  "pm.test('JOB_DLQ stage matches expectedDlqStage', function () {",
+                  "  pm.expect(dlq.event_body).to.have.property('stage');",
+                  "  pm.expect(dlq.event_body.stage).to.eql(pm.environment.get('expectedDlqStage'));",
+                  "});",
+                  "",
+                  "const errContains = pm.environment.get('expectedDlqErrorContains');",
+                  "if (errContains) {",
+                  "  pm.test('JOB_DLQ error_message contains expectedDlqErrorContains', function () {",
+                  "    pm.expect(dlq.event_body.error_message || '').to.include(errContains);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/v1/audit?request_id={{requestId}}",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "audit"],
+              "query": [{ "key": "request_id", "value": "{{requestId}}" }]
+            }
+          }
+        },
+        {
+          "name": "05A - Upload Document (DLQ via extract rate-limit simulation)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set('expectedDlqStage', 'extract');",
+                  "pm.environment.set('expectedDlqErrorContains', 'RATE_LIMIT');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "idem-extract-dlq-{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"SIMULATE_EXTRACT_RATE_LIMIT_ALWAYS\\nDx: osteoarthritis\\nPT tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "05B - Poll audit until JOB_DLQ exists (reuse 04B)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/v1/audit?request_id={{requestId}}",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "audit"],
+              "query": [{ "key": "request_id", "value": "{{requestId}}" }]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Same logic as 04B (duplicated so Runner can execute independently)",
+                  "pm.test('status is 200', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "const events = json.events || [];",
+                  "const dlq = events.find(e => e.event_type === 'JOB_DLQ');",
+                  "if (!dlq) {",
+                  "  const n = Number(pm.environment.get('auditPollCount') || 0) + 1;",
+                  "  pm.environment.set('auditPollCount', String(n));",
+                  "  if (n > 30) {",
+                  "    pm.test('JOB_DLQ should exist', function () {",
+                  "      pm.expect.fail('Timed out waiting for JOB_DLQ audit event');",
+                  "    });",
+                  "  } else {",
+                  "    postman.setNextRequest(pm.info.requestName);",
+                  "  }",
+                  "  return;",
+                  "}",
+                  "",
+                  "pm.environment.unset('auditPollCount');",
+                  "",
+                  "pm.test('JOB_DLQ stage matches expectedDlqStage', function () {",
+                  "  pm.expect(dlq.event_body).to.have.property('stage');",
+                  "  pm.expect(dlq.event_body.stage).to.eql(pm.environment.get('expectedDlqStage'));",
+                  "});",
+                  "",
+                  "const errContains = pm.environment.get('expectedDlqErrorContains');",
+                  "if (errContains) {",
+                  "  pm.test('JOB_DLQ error_message contains expectedDlqErrorContains', function () {",
+                  "    pm.expect(dlq.event_body.error_message || '').to.include(errContains);",
+                  "  });",
+                  "}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "PA Requests",
+      "item": [
+        {
+          "name": "Create PA Request",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const json = pm.response.json();",
+                  "if (json && json.id) {",
+                  "  pm.environment.set('requestId', json.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests"]
+            }
+          }
+        },
+        {
+          "name": "Upload Document (Idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Dx: osteoarthritis\\nPT tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "Upload Document AGAIN (same key; should dedupe)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Dx: osteoarthritis\\nPT tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        },
+        {
+          "name": "Get PA Request (includes latest evidence_pack if available)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}"]
+            }
+          }
+        },
+        {
+          "name": "Upload Document (SIMULATE_OCR_TIMEOUT -> retries/DLQ)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKeyDlq}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"SIMULATE_OCR_TIMEOUT\\nDx: osteoarthritis\\nPT tried\\nX-ray shows joint space narrowing\\nImpacts ADLs\"\n}"
+            },
+            "url": {
+              "raw": "{{API_BASE}}/v1/pa-requests/{{requestId}}/documents",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "pa-requests", "{{requestId}}", "documents"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Audit",
+      "item": [
+        {
+          "name": "List Audit Events by request_id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{API_BASE}}/v1/audit?request_id={{requestId}}",
+              "host": ["{{API_BASE}}"],
+              "path": ["v1", "audit"],
+              "query": [{ "key": "request_id", "value": "{{requestId}}" }]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
